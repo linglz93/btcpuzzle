@@ -1,0 +1,6 @@
+# Needed only for the GPU commands (brute-gpu, kangaroo). brute-cpu uses the standard library only.
+numpy
+pyopencl
+
+# Optional: only if your Python's hashlib lacks RIPEMD-160 (some OpenSSL 3 builds).
+# pycryptodome

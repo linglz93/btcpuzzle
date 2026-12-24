@@ -1,0 +1,14 @@
+# Conda environment for btcLOTO.
+#   conda env create -f environment.yml
+#   conda activate btcpuzzle
+# Tested with Python 3.11, numpy 2.4, pyopencl 2026.1 on Windows 11 + NVIDIA driver.
+# Keep the package list in sync with requirements.txt (used by pip / venv users).
+name: btcpuzzle
+channels:
+  - defaults
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - numpy       # GPU commands: array buffers
+      - pyopencl    # GPU commands: talks to the graphics card through OpenCL

@@ -1,4 +1,4 @@
-# btcLOTO: Bitcoin puzzle #71 / #140 searcher
+# btcpuzzle: Bitcoin puzzle #71 / #140 searcher
 
 Python + OpenCL tools for searching the private keys of the Bitcoin "puzzle transaction" addresses:
 
@@ -48,7 +48,7 @@ Measured on an RTX 4080 Laptop GPU:
 ## Project layout
 
 ```
-btcLOTO/
+btcpuzzle/
 ├── btcpuzzle/                  Python package (run with: python -m btcpuzzle <command>)
 │   ├── __main__.py             command dispatcher
 │   ├── config.py               puzzle definitions (#20 test, #71, #140) and output paths
@@ -80,8 +80,8 @@ NVIDIA drivers include OpenCL, so you don't need the CUDA toolkit. AMD and Intel
 work as well.
 
 ```bash
-git clone <your-repo-url> btcLOTO
-cd btcLOTO
+git clone https://github.com/linglz93/btcpuzzle.git
+cd btcpuzzle
 
 # Option A: conda / Anaconda (creates an environment named "btcpuzzle")
 conda env create -f environment.yml

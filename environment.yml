@@ -1,4 +1,4 @@
-# Conda environment for btcLOTO.
+# Conda environment for btcpuzzle.
 #   conda env create -f environment.yml
 #   conda activate btcpuzzle
 # Tested with Python 3.11, numpy 2.4, pyopencl 2026.1 on Windows 11 + NVIDIA driver.

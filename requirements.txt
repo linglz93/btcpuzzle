@@ -2,5 +2,9 @@
 numpy
 pyopencl
 
+# Needed only for the desktop app (python -m btcpuzzle gui).
+PySide6
+opencc-python-reimplemented   # Traditional Chinese (繁體中文) texts; without it they stay Simplified
+
 # Optional: only if your Python's hashlib lacks RIPEMD-160 (some OpenSSL 3 builds).
 # pycryptodome

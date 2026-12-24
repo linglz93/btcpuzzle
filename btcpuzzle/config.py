@@ -2,13 +2,29 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-# All runtime files (found keys, kangaroo DP store) go here. The folder is git-ignored.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_DIR = PROJECT_ROOT / "output"
+
+
+def _output_dir():
+    """All runtime files (found keys, kangaroo DP store) go here.
+
+    From a source checkout: <project>/output (git-ignored). In the installed app the program
+    folder may not be writable, so: %LOCALAPPDATA%/BTCPuzzle/output. BTCPUZZLE_OUTPUT overrides both.
+    """
+    if os.environ.get("BTCPUZZLE_OUTPUT"):
+        return Path(os.environ["BTCPUZZLE_OUTPUT"])
+    if getattr(sys, "frozen", False):
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "BTCPuzzle" / "output"
+    return PROJECT_ROOT / "output"
+
+
+OUTPUT_DIR = _output_dir()
 
 # Odds of winning the EuroMillions jackpot with one ticket, used as a sanity yardstick.
 EUROMILLIONS_ODDS = 139_838_160

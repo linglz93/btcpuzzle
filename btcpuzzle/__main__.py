@@ -11,6 +11,8 @@ COMMANDS = {
     "brute-cpu": ("btcpuzzle.brute_cpu", "Puzzle #71 brute force on the CPU (pure Python, no extra packages)"),
     "brute-gpu": ("btcpuzzle.brute_gpu", "Puzzle #71 brute force on the GPU (OpenCL)"),
     "kangaroo": ("btcpuzzle.kangaroo", "Puzzle #140 Pollard's kangaroo on the GPU (OpenCL)"),
+    "prize": ("btcpuzzle.chain", "Check whether the #71 / #140 prizes are still unclaimed (online)"),
+    "gui": ("btcpuzzle.gui.app", "Desktop app (needs PySide6)"),
 }
 
 
@@ -18,7 +20,8 @@ def usage():
     lines = ["usage: python -m btcpuzzle <command> [options]", "", "commands:"]
     for name, (_, desc) in COMMANDS.items():
         lines.append(f"  {name:<11} {desc}")
-    lines += ["", "Run 'python -m btcpuzzle <command> --help' for the options of a command."]
+    lines += ["", "Run 'python -m btcpuzzle <command> --help' for the options of a command,",
+              "or 'python -m btcpuzzle --version' for the version."]
     return "\n".join(lines)
 
 
@@ -31,6 +34,10 @@ def main(argv=None):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("-V", "--version"):
+        from . import __version__
+        print(f"btcpuzzle {__version__}")
+        return 0
     if not argv or argv[0] in ("-h", "--help"):
         print(usage())
         return 0

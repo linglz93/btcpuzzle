@@ -21,8 +21,10 @@ import signal
 import time
 
 from .config import PUZZLES
+from .control import emit, stop_on_request
 from .crypto import G, P, address_to_hash160, ec_add, ec_mul, hash160_of_key, ripemd160_func
-from .report import announce_found, fmt_duration, human, odds_text, save_found_key
+from .i18n import pick
+from .report import announce_found, fmt_duration, fmt_int, human, odds_text, save_found_key
 
 TARGET = 71
 TEST = 20
@@ -33,6 +35,8 @@ REPORT_EVERY = 10     # seconds between progress lines
 def worker(target, lo, hi, start, counter, stop, results):
     """Search process. ``start`` is fixed in test mode, None means a random start."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is handled by the main process
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, signal.SIG_IGN)
     rmd = ripemd160_func()
     sha256 = hashlib.sha256
     p = P
@@ -105,9 +109,12 @@ def main(argv=None, prog=None):
     n_workers = 1 if args.test else max(1, args.workers)
     ripemd160_func()  # fail early if RIPEMD-160 is unavailable
 
-    print(f"Target : #{puzzle.number}  {puzzle.address}")
-    print(f"Range  : 0x{lo:x} .. 0x{hi - 1:x}  ({human(space)} keys)")
-    print(f"Workers: {n_workers}    press Ctrl+C to stop\n")
+    print(pick("目标  ：", "Target : ", "Cible  : ") + f"#{puzzle.number}  {puzzle.address}")
+    print(pick("范围  ：", "Range  : ", "Plage  : ") + f"0x{lo:x} .. 0x{hi - 1:x}  " +
+          pick(f"（{human(space)} 个私钥）", f"({human(space)} keys)", f"({human(space)} clés)"))
+    print(pick(f"进程数：{n_workers}    按 Ctrl+C 停止\n", f"Workers: {n_workers}    press Ctrl+C to stop\n",
+               f"Processus : {n_workers}    Ctrl+C pour arrêter\n"))
+    emit("start", puzzle=puzzle.number, space=space, workers=n_workers)
 
     ctx = mp.get_context("spawn")
     counter = ctx.Value("Q", 0)
@@ -123,8 +130,9 @@ def main(argv=None, prog=None):
     t0 = time.time()
     last_report = t0
     found = None
+    user_stop = stop_on_request()
     try:
-        while True:
+        while not user_stop:
             try:
                 found = results.get(timeout=1.0)
                 break
@@ -137,10 +145,14 @@ def main(argv=None, prog=None):
                 last_report = now
                 checked = counter.value
                 speed = checked / (now - t0)
-                print(f"[{fmt_duration(now - t0)}] checked {checked:,} | {speed:,.0f} keys/s | "
-                      f"{odds_text(checked, space)}", flush=True)
-    except KeyboardInterrupt:
-        print("\nCtrl+C received, stopping...")
+                print(f"[{fmt_duration(now - t0)}] " +
+                      pick(f"已检查 {fmt_int(checked)} | 每秒 {human(speed)} 个",
+                           f"checked {fmt_int(checked)} | {human(speed)} keys/s",
+                           f"vérifiées {fmt_int(checked)} | {human(speed)} clés/s") +
+                      f" | {odds_text(checked, space)}", flush=True)
+                emit("progress", elapsed=now - t0, checked=checked, speed=speed, space=space)
+        if user_stop:
+            print(pick("\n收到停止请求，正在停止……", "\nStop requested, stopping...", "\nArrêt demandé, arrêt en cours..."))
     finally:
         stop.set()
         for pr in procs:
@@ -150,11 +162,19 @@ def main(argv=None, prog=None):
     checked = counter.value
 
     if args.test:
+        emit("test", ok=found == puzzle.known_key)
         if found == puzzle.known_key:
-            print(f"Self-test PASSED: found the #20 key 0x{found:x} in {elapsed:.1f} s.")
-            print("You can start the real search: python -m btcpuzzle brute-cpu")
+            print(pick(f"自检通过：{elapsed:.1f} 秒内找到了 #20 的私钥 0x{found:x}。",
+                       f"Self-test PASSED: found the #20 key 0x{found:x} in {elapsed:.1f} s.",
+                       f"Autotest RÉUSSI : clé du #20 trouvée (0x{found:x}) en {elapsed:.1f} s."))
+            print(pick("可以开始真实搜索了：python -m btcpuzzle brute-cpu",
+                       "You can start the real search: python -m btcpuzzle brute-cpu",
+                       "Vous pouvez lancer la vraie recherche : python -m btcpuzzle brute-cpu"))
             return 0
-        print(f"Self-test FAILED: got {found!r}, expected 0x{puzzle.known_key:x}. Do not run the real search.")
+        print(pick(f"自检失败：得到 {found!r}，应为 0x{puzzle.known_key:x}。请不要开始真实搜索。",
+                   f"Self-test FAILED: got {found!r}, expected 0x{puzzle.known_key:x}. Do not run the real search.",
+                   f"Autotest ÉCHOUÉ : obtenu {found!r}, attendu 0x{puzzle.known_key:x}. "
+                   "Ne lancez pas la vraie recherche."))
         return 1
 
     if found is not None:
@@ -162,6 +182,10 @@ def main(argv=None, prog=None):
         announce_found(path)
         return 0
 
-    print(f"\nRan for {fmt_duration(elapsed)}, checked {checked:,} keys.")
-    print(odds_text(checked, space) + ". No luck this time.")
+    emit("progress", elapsed=elapsed, checked=checked, speed=checked / max(elapsed, 1e-9), space=space)
+    print(pick(f"\n运行了 {fmt_duration(elapsed)}，共检查 {fmt_int(checked)} 个私钥。",
+               f"\nRan for {fmt_duration(elapsed)}, checked {fmt_int(checked)} keys.",
+               f"\nDurée {fmt_duration(elapsed)}, {fmt_int(checked)} clés vérifiées."))
+    print(odds_text(checked, space))
+    print(pick("这次没有命中。", "No luck this time.", "Pas de chance cette fois."))
     return 0

@@ -17,14 +17,16 @@ Usage:
 
 import argparse
 import secrets
-import signal
 import struct
 import time
 
 from .config import PUZZLES
+from .control import emit, stop_on_request
 from .crypto import G, address_to_hash160, ec_add, ec_mul, hash160_of_key
 from .opencl import build_program, cl, limbs, list_devices, np, pick_device, soa, work_group_size
-from .report import announce_found, fmt_duration, fmt_gpu, gpu_stats, human, odds_text, save_found_key
+from .i18n import pick
+from .report import (announce_found, fmt_duration, fmt_gpu, fmt_int, gpu_stats, human, odds_text,
+                     save_found_key)
 
 TARGET = 71
 TEST = 20
@@ -136,14 +138,21 @@ def measure(s, seconds):
 def bench(device):
     puzzle = PUZZLES[TARGET]
     target = address_to_hash160(puzzle.address)
-    print(f"Device: {device.name.strip()}")
-    print(f"Each setting runs for about {BENCH_SECONDS:.0f} s against the real #71 target.\n")
+    print(pick("设备：", "Device: ", "Appareil : ") + device.name.strip())
+    print(pick(f"每组参数针对真实的 #71 目标运行约 {BENCH_SECONDS:.0f} 秒。\n",
+               f"Each setting runs for about {BENCH_SECONDS:.0f} s against the real #71 target.\n",
+               f"Chaque réglage tourne environ {BENCH_SECONDS:.0f} s sur la vraie cible #71.\n"))
     results = []
+    trials = len(BENCH_GRPS) * len(BENCH_THREADS)
+    emit("bench_plan", trials=trials, seconds=BENCH_SECONDS)
     for grp in BENCH_GRPS:
         try:
             s = GpuSearcher(device, grp=grp)
         except cl.Error as e:
-            print(f"  GRP={grp}: build failed, skipped ({str(e).splitlines()[0]})")
+            for th in BENCH_THREADS:
+                emit("bench_try", grp=grp, threads=th, speed=None)
+            print(f"  GRP={grp}: " + pick("编译失败，跳过", "build failed, skipped", "échec de compilation, ignoré") +
+                  f" ({str(e).splitlines()[0]})")
             continue
         s.set_target(target)
         for th in BENCH_THREADS:
@@ -151,35 +160,56 @@ def bench(device):
                 s.set_bases(random_start(puzzle, th), SPAN, th)
                 kps = measure(s, BENCH_SECONDS)
                 results.append((kps, grp, s.threads))
-                print(f"  GRP={grp:<4} threads={s.threads:<7}  {human(kps)} keys/s")
+                emit("bench_try", grp=grp, threads=s.threads, speed=kps)
+                print(f"  GRP={grp:<4} threads={s.threads:<7}  " +
+                      pick(f"每秒 {human(kps)} 个", f"{human(kps)} keys/s", f"{human(kps)} clés/s"))
             except cl.Error as e:
-                print(f"  GRP={grp:<4} threads={th:<7}  failed, skipped ({str(e).splitlines()[0]})")
+                emit("bench_try", grp=grp, threads=th, speed=None)
+                print(f"  GRP={grp:<4} threads={th:<7}  " + pick("失败，跳过", "failed, skipped", "échec, ignoré") +
+                      f" ({str(e).splitlines()[0]})")
     if not results:
-        print("\nNo setting worked. Please open an issue with the output above.")
+        print(pick("\n所有参数都失败了。请附上以上输出提交 issue。",
+                   "\nNo setting worked. Please open an issue with the output above.",
+                   "\nAucun réglage n'a fonctionné. Merci d'ouvrir une issue avec la sortie ci-dessus."))
         return 1
     results.sort(reverse=True)
     best_kps, best_grp, best_th = results[0]
-    print(f"\nFastest: GRP={best_grp}, threads={best_th}, about {human(best_kps)} keys/s")
-    print(f"Use it for the real search: python -m btcpuzzle brute-gpu --threads {best_th} --grp {best_grp}")
+    emit("bench", grp=best_grp, threads=best_th, speed=best_kps)
+    print(pick(f"\n最快：GRP={best_grp}，线程 {best_th}，约每秒 {human(best_kps)} 个",
+               f"\nFastest: GRP={best_grp}, threads={best_th}, about {human(best_kps)} keys/s",
+               f"\nLe plus rapide : GRP={best_grp}, threads={best_th}, environ {human(best_kps)} clés/s"))
+    print(pick("真实搜索请使用：", "Use it for the real search: ", "Pour la vraie recherche : ") +
+          f"python -m btcpuzzle brute-gpu --threads {best_th} --grp {best_grp}")
     return 0
 
 
 # ---------------- self-test ----------------
+def verdict(ok):
+    return pick("通过", "PASS", "RÉUSSI") if ok else pick("失败", "FAIL", "ÉCHEC")
+
+
 def self_test(s, threads):
     ok_all = True
 
-    print("Self-test 1/3: find the public answer inside the #20 range...", flush=True)
+    print(pick("自检 1/3：在 #20 的范围里找出已公开的答案……",
+               "Self-test 1/3: find the public answer inside the #20 range...",
+               "Autotest 1/3 : retrouver la réponse publique dans la plage du #20..."), flush=True)
     p20 = PUZZLES[TEST]
     s.set_target(address_to_hash160(p20.address))
     s.set_bases(p20.lo, 4096, p20.space // 4096)   # 128 threads x 4096 keys = exactly the #20 range
     _, key = s.launch(4096 // s.grp)
     ok = key == p20.known_key
     ok_all &= ok
-    print(f"   {'PASS' if ok else 'FAIL'}: found {key} (expected {p20.known_key})\n")
+    emit("test_step", n=1, total=3, ok=bool(ok))
+    print(f"   {verdict(ok)}: " + pick(f"找到 {key}（应为 {p20.known_key}）", f"found {key} (expected {p20.known_key})",
+                                       f"trouvé {key} (attendu {p20.known_key})") + "\n")
 
     p71 = PUZZLES[TARGET]
     k0 = random_start(p71, threads)
-    print(f"Self-test 2/3: plant a random test key in the #71 range and find it with {threads} threads...", flush=True)
+    print(pick(f"自检 2/3：在 #71 的范围里埋一个随机测试私钥，用 {threads} 个线程把它找出来……",
+               f"Self-test 2/3: plant a random test key in the #71 range and find it with {threads} threads...",
+               f"Autotest 2/3 : placer une clé de test aléatoire dans la plage du #71 et la retrouver "
+               f"avec {threads} threads..."), flush=True)
     s.set_bases(k0, SPAN, threads)
     tid = secrets.randbelow(s.threads)
     want = k0 + tid * SPAN - 1 + s.grp            # last key of the first group (also checks the -1 start offset)
@@ -187,9 +217,13 @@ def self_test(s, threads):
     _, key = s.launch(1)
     ok = key == want
     ok_all &= ok
-    print(f"   {'PASS' if ok else 'FAIL'}\n")
+    emit("test_step", n=2, total=3, ok=bool(ok))
+    print(f"   {verdict(ok)}\n")
 
-    print("Self-test 3/3: continue from the previous batch (cross-batch offsets + spot check)...", flush=True)
+    print(pick("自检 3/3：从上一批接着算（跨批次偏移 + 抽查）……",
+               "Self-test 3/3: continue from the previous batch (cross-batch offsets + spot check)...",
+               "Autotest 3/3 : continuer depuis le lot précédent (décalages entre lots + contrôle ponctuel)..."),
+          flush=True)
     tid = secrets.randbelow(s.threads)
     want = k0 + tid * s.span - 1 + s.grp + 1 + secrets.randbelow(2 * s.grp)
     s.set_target(hash160_of_key(want))
@@ -197,12 +231,21 @@ def self_test(s, threads):
     chk = s.verify_thread(secrets.randbelow(s.threads))
     ok = (key == want) and chk
     ok_all &= ok
-    print(f"   {'PASS' if ok else 'FAIL'} (spot check {'OK' if chk else 'MISMATCH'})\n")
+    emit("test_step", n=3, total=3, ok=bool(ok))
+    print(f"   {verdict(ok)} (" + pick("抽查", "spot check", "contrôle ponctuel") + " " +
+          (pick("正常", "OK", "OK") if chk else pick("不一致", "MISMATCH", "INCOHÉRENT")) + ")\n")
 
+    emit("test", ok=bool(ok_all))
     if ok_all:
-        print("All three self-tests passed. You can start the real search: python -m btcpuzzle brute-gpu")
+        print(pick("三项自检全部通过。可以开始真实搜索了：python -m btcpuzzle brute-gpu",
+                   "All three self-tests passed. You can start the real search: python -m btcpuzzle brute-gpu",
+                   "Les trois autotests sont réussis. Vous pouvez lancer la vraie recherche : "
+                   "python -m btcpuzzle brute-gpu"))
         return 0
-    print("Self-test FAILED. Do not run the real search; please open an issue with the output above.")
+    print(pick("自检失败。请不要开始真实搜索；请附上以上输出提交 issue。",
+               "Self-test FAILED. Do not run the real search; please open an issue with the output above.",
+               "Autotest ÉCHOUÉ. Ne lancez pas la vraie recherche ; merci d'ouvrir une issue avec la sortie "
+               "ci-dessus."))
     return 1
 
 
@@ -211,24 +254,24 @@ def run(s, threads):
     puzzle = PUZZLES[TARGET]
     space = puzzle.space
     target = address_to_hash160(puzzle.address)
-    print("Computing starting points...", flush=True)
+    stop = stop_on_request()
+    print(pick("正在计算起点……", "Computing starting points...", "Calcul des points de départ..."), flush=True)
     s.set_bases(random_start(puzzle, threads), SPAN, threads)
     s.set_target(target)
-    print(f"Target : #{puzzle.number}  {puzzle.address}")
-    print(f"Range  : 0x{puzzle.lo:x} .. 0x{puzzle.hi - 1:x}  ({human(space)} keys)")
-    print("Start  : random (every run is a fresh lottery ticket)")
-    print(f"Threads: {s.threads}, GRP={s.grp}    press Ctrl+C to stop\n")
-
-    stop = {"flag": False}
-
-    def on_ctrl_c(signum, frame):
-        stop["flag"] = True
-    signal.signal(signal.SIGINT, on_ctrl_c)
+    print(pick("目标  ：", "Target : ", "Cible  : ") + f"#{puzzle.number}  {puzzle.address}")
+    print(pick("范围  ：", "Range  : ", "Plage  : ") + f"0x{puzzle.lo:x} .. 0x{puzzle.hi - 1:x}  " +
+          pick(f"（{human(space)} 个私钥）", f"({human(space)} keys)", f"({human(space)} clés)"))
+    print(pick("起点  ：随机（每次运行都是一张新彩票）", "Start  : random (every run is a fresh lottery ticket)",
+               "Départ : aléatoire (chaque lancement est un nouveau ticket)"))
+    print(pick(f"线程  ：{s.threads}，GRP={s.grp}    按 Ctrl+C 停止\n",
+               f"Threads: {s.threads}, GRP={s.grp}    press Ctrl+C to stop\n",
+               f"Threads : {s.threads}, GRP={s.grp}    Ctrl+C pour arrêter\n"))
+    emit("start", puzzle=puzzle.number, space=space, threads=s.threads, grp=s.grp)
 
     iters, checked, found = 1, 0, None
     t0 = last = time.time()
     last_checked = 0
-    while not stop["flag"]:
+    while not stop:
         elapsed, key = s.launch(iters)
         checked += s.threads * iters * s.grp
         if key is not None:
@@ -241,13 +284,22 @@ def run(s, threads):
             avg = checked / (now - t0)
             ok = s.verify_thread(secrets.randbelow(s.threads))
             last, last_checked = now, checked
-            parts = [f"[{fmt_duration(now - t0)}]", f"now {human(cur)}/s, avg {human(avg)}/s"]
-            stats = fmt_gpu(gpu_stats())
+            parts = [f"[{fmt_duration(now - t0)}]",
+                     pick(f"当前 {human(cur)}/秒，平均 {human(avg)}/秒", f"now {human(cur)}/s, avg {human(avg)}/s",
+                          f"actuel {human(cur)}/s, moyenne {human(avg)}/s")]
+            raw_stats = gpu_stats()
+            stats = fmt_gpu(raw_stats)
             if stats:
                 parts.append(stats)
-            parts.append("check OK" if ok else "CHECK FAILED - GPU may be overheating, lower clocks or improve cooling")
+            parts.append(pick("抽查正常", "check OK", "contrôle OK") if ok else
+                         pick("抽查失败：GPU 可能过热，请降低频率或改善散热",
+                              "CHECK FAILED - GPU may be overheating, lower clocks or improve cooling",
+                              "CONTRÔLE ÉCHOUÉ : le GPU surchauffe peut-être, baissez les fréquences "
+                              "ou améliorez le refroidissement"))
             parts.append(odds_text(checked, space))
             print(" | ".join(parts), flush=True)
+            emit("progress", elapsed=now - t0, checked=checked, speed=cur, avg=avg, space=space,
+                 check=ok, gpu=raw_stats)
 
     total = time.time() - t0
     if found is not None:
@@ -255,9 +307,12 @@ def run(s, threads):
         announce_found(path)
         return 0
 
-    print("\nStopped by Ctrl+C.")
-    print(f"Ran for {fmt_duration(total)}, checked {checked:,} keys.")
-    print(odds_text(checked, space) + ". No luck this time.")
+    print(pick("\n已停止。", "\nStopped.", "\nArrêté."))
+    print(pick(f"运行了 {fmt_duration(total)}，共检查 {fmt_int(checked)} 个私钥。",
+               f"Ran for {fmt_duration(total)}, checked {fmt_int(checked)} keys.",
+               f"Durée {fmt_duration(total)}, {fmt_int(checked)} clés vérifiées."))
+    print(odds_text(checked, space))
+    print(pick("这次没有命中。", "No luck this time.", "Pas de chance cette fois."))
     return 0
 
 
@@ -279,8 +334,12 @@ def main(argv=None, prog=None):
     if args.bench:
         return bench(device)
 
-    print(f"Device: {device.name.strip()} ({device.max_compute_units} compute units)")
-    print("Compiling the GPU kernel, the first time can take a dozen seconds...", flush=True)
+    print(pick("设备：", "Device: ", "Appareil : ") + device.name.strip() +
+          pick(f"（{device.max_compute_units} 个计算单元）", f" ({device.max_compute_units} compute units)",
+               f" ({device.max_compute_units} unités de calcul)"))
+    print(pick("正在编译 GPU 内核，第一次可能需要十几秒……",
+               "Compiling the GPU kernel, the first time can take a dozen seconds...",
+               "Compilation du noyau GPU, la première fois peut prendre une quinzaine de secondes..."), flush=True)
     try:
         searcher = GpuSearcher(device, grp=args.grp)
         if args.test:
@@ -288,8 +347,14 @@ def main(argv=None, prog=None):
             return self_test(searcher, args.threads)
         return run(searcher, args.threads)
     except cl.Error as e:
-        print(f"\nOpenCL error: {e}")
-        print("For OUT_OF_RESOURCES-type errors, try fewer threads: --threads 16384")
-        print("A large GRP (e.g. 512) can also cause it; try a smaller --grp.")
-        print("If it still fails, please open an issue with the output above.")
+        print(pick("\nOpenCL 错误：", "\nOpenCL error: ", "\nErreur OpenCL : ") + str(e))
+        print(pick("如果是 OUT_OF_RESOURCES 一类的错误，请减少线程数：--threads 16384",
+                   "For OUT_OF_RESOURCES-type errors, try fewer threads: --threads 16384",
+                   "Pour une erreur du type OUT_OF_RESOURCES, réduisez les threads : --threads 16384"))
+        print(pick("GRP 过大（例如 512）也可能导致此问题；请调小 --grp。",
+                   "A large GRP (e.g. 512) can also cause it; try a smaller --grp.",
+                   "Un GRP élevé (p. ex. 512) peut aussi en être la cause ; essayez un --grp plus petit."))
+        print(pick("如果还是失败，请附上以上输出提交 issue。",
+                   "If it still fails, please open an issue with the output above.",
+                   "Si l'erreur persiste, merci d'ouvrir une issue avec la sortie ci-dessus."))
         return 1

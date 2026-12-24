@@ -25,15 +25,16 @@ import argparse
 import hashlib
 import os
 import secrets
-import signal
 import time
 from math import isqrt
 
 from .config import OUTPUT_DIR, PUZZLES
+from .control import emit, stop_on_request
 from .crypto import decompress_pubkey, ec_add, ec_mul
 from .notify import Mailer
 from .opencl import build_program, cl, limbs, list_devices, np, pick_device, soa, work_group_size
-from .report import announce_found, fmt_duration, fmt_gpu, gpu_stats, human, save_found_key
+from .i18n import pick
+from .report import announce_found, fmt_duration, fmt_gpu, fmt_int, gpu_stats, human, save_found_key
 
 TARGET = 140
 KERNEL_FILES = ("field.cl", "kangaroo.cl")
@@ -122,7 +123,9 @@ class Kangaroo:
             self.store = open(path, "ab")
         else:
             if os.path.exists(path):
-                print("The DP store does not match the current target; starting a new one.")
+                print(pick("进度文件与当前目标不符，新建一个。",
+                           "The DP store does not match the current target; starting a new one.",
+                           "Le fichier de progression ne correspond pas à la cible ; un nouveau est créé."))
             self.store = open(path, "wb")
             self.store.write(STORE_MAGIC + range_bits.to_bytes(4, "little") + hid)
             self.store.flush()
@@ -187,13 +190,16 @@ def next_iters(iters, elapsed, target_seconds=0.25):
 
 def self_test(kang):
     ok_all = True
-    for bits in (28, 36):
+    for n, bits in enumerate((28, 36), 1):
         W = 1 << (bits - 1)
         a = 1 << (bits - 1)
         k = a + secrets.randbelow(W)
         Q = ec_mul(k)
         dpbits = max(1, (bits // 2) - 5)
-        print(f"Self-test: plant a random known key in a {bits}-bit range and solve it with kangaroos...", flush=True)
+        print(pick(f"自检：在 {bits} 位的范围里埋一个已知的随机私钥，用袋鼠算法把它解出来……",
+                   f"Self-test: plant a random known key in a {bits}-bit range and solve it with kangaroos...",
+                   f"Autotest : placer une clé connue aléatoire dans une plage de {bits} bits et la retrouver "
+                   "avec les kangourous..."), flush=True)
         kang.setup(Q, a, W, 1024, dpbits)
         found, jumps = None, 0
         t0 = time.time()
@@ -202,11 +208,16 @@ def self_test(kang):
             jumps += kang.nth * 128
         ok = found == k
         ok_all &= ok
-        print(f"   {'PASS' if ok else 'FAIL'} ({jumps:,} jumps)\n")
+        emit("test_step", n=n, total=2, ok=bool(ok), bits=bits)
+        print("   " + (pick("通过", "PASS", "RÉUSSI") if ok else pick("失败", "FAIL", "ÉCHEC")) +
+              pick(f"（{fmt_int(jumps)} 次跳跃）", f" ({fmt_int(jumps)} jumps)", f" ({fmt_int(jumps)} sauts)") + "\n")
+    emit("test", ok=bool(ok_all))
     if ok_all:
-        print("Self-test passed, the kangaroo code works.")
+        print(pick("自检通过，袋鼠算法工作正常。", "Self-test passed, the kangaroo code works.",
+                   "Autotest réussi, le code kangourou fonctionne."))
         return 0
-    print("Self-test FAILED. Please open an issue with the output above.")
+    print(pick("自检失败。请附上以上输出提交 issue。", "Self-test FAILED. Please open an issue with the output above.",
+               "Autotest ÉCHOUÉ. Merci d'ouvrir une issue avec la sortie ci-dessus."))
     return 1
 
 
@@ -220,7 +231,10 @@ def bench(kang):
     while time.time() - t0 < 4:
         kang.hop(iters)
         jumps += kang.nth * iters
-    print(f"Speed: about {human(jumps / (time.time() - t0))} jumps/s")
+    speed = jumps / (time.time() - t0)
+    emit("bench", speed=speed)
+    print(pick(f"速度：约每秒 {human(speed)} 次跳跃", f"Speed: about {human(speed)} jumps/s",
+               f"Vitesse : environ {human(speed)} sauts/s"))
     return 0
 
 
@@ -230,22 +244,35 @@ def run(kang, mailer=None):
     a, W = puzzle.lo, puzzle.space
     dpbits = pick_dpbits(puzzle.number)
     expected = 2 * isqrt(W)
-    print(f"Target   : #{puzzle.number}  {puzzle.address}")
-    print(f"Pubkey   : {puzzle.pubkey}")
-    print(f"Kangaroos: {NTHREADS} (half tame, half wild)    press Ctrl+C to stop")
-    print(f"Expected work: about {human(expected)} jumps - not realistic on one computer, this is a learning project.\n")
-    stop = {"f": False}
-    signal.signal(signal.SIGINT, lambda *_: stop.update(f=True))
-    print("Initialising kangaroos (thousands of starting points, takes a few seconds)...", flush=True)
+    print(pick("目标  ：", "Target   : ", "Cible     : ") + f"#{puzzle.number}  {puzzle.address}")
+    print(pick("公钥  ：", "Pubkey   : ", "Clé pub.  : ") + puzzle.pubkey)
+    print(pick(f"袋鼠数：{NTHREADS}（一半驯服，一半野生）    按 Ctrl+C 停止",
+               f"Kangaroos: {NTHREADS} (half tame, half wild)    press Ctrl+C to stop",
+               f"Kangourous: {NTHREADS} (moitié apprivoisés, moitié sauvages)    Ctrl+C pour arrêter"))
+    print(pick(f"期望工作量：约 {human(expected)} 次跳跃 —— 单台电脑不可能完成，这是一个学习项目。\n",
+               f"Expected work: about {human(expected)} jumps - not realistic on one computer, this is a "
+               "learning project.\n",
+               f"Travail attendu : environ {human(expected)} sauts - irréaliste sur un seul ordinateur, c'est "
+               "un projet d'apprentissage.\n"))
+    stop = stop_on_request()
+    print(pick("正在初始化袋鼠（几千个起点，需要几秒钟）……",
+               "Initialising kangaroos (thousands of starting points, takes a few seconds)...",
+               "Initialisation des kangourous (des milliers de points de départ, quelques secondes)..."), flush=True)
     kang.setup(Q, a, W, NTHREADS, dpbits)
-    if stop["f"]:
-        print("Stopped before the search started.")
+    if stop:
+        print(pick("搜索开始前已停止。", "Stopped before the search started.", "Arrêté avant le début de la recherche."))
         return 0
     loaded = kang.open_store(DP_STORE, puzzle.pubkey, puzzle.number)
     if kang.resumed:
-        print(f"Resuming from {DP_STORE} ({loaded:,} DPs already stored).\n")
+        print(pick(f"从 {DP_STORE} 继续（已保存 {fmt_int(loaded)} 个区分点）。\n",
+                   f"Resuming from {DP_STORE} ({fmt_int(loaded)} DPs already stored).\n",
+                   f"Reprise depuis {DP_STORE} ({fmt_int(loaded)} points distingués déjà enregistrés).\n"))
     else:
-        print(f"Created a new DP store {DP_STORE} (it is reused automatically after a restart).\n")
+        print(pick(f"已新建进度文件 {DP_STORE}（重启后会自动续用）。\n",
+                   f"Created a new DP store {DP_STORE} (it is reused automatically after a restart).\n",
+                   f"Nouveau fichier de progression {DP_STORE} (réutilisé automatiquement après un redémarrage).\n"))
+    emit("start", puzzle=puzzle.number, expected=expected, kangaroos=kang.nth,
+         store=str(DP_STORE), resumed=kang.resumed, loaded=loaded)
     jumps, found = 0, None
     t0 = last = time.time()
     last_j, iters = 0, 64
@@ -257,7 +284,7 @@ def run(kang, mailer=None):
                     f"Expected about {human(expected)} jumps, so a result is practically impossible; "
                     f"this is a learning project. E-mails never contain a private key.")
     try:
-        while not stop["f"]:
+        while not stop:
             elapsed, _, found = kang.hop(iters)
             jumps += kang.nth * iters
             if found is not None:
@@ -271,12 +298,18 @@ def run(kang, mailer=None):
             stats = gpu_stats()
             if stats:
                 hour_max_temp = stats[0] if hour_max_temp is None else max(hour_max_temp, stats[0])
-            parts = [f"[{fmt_duration(now - t0)}]", f"{human(cur)} jumps/s",
-                     f"total {human(jumps)} ({jumps / expected * 100:.2e}% of expected)",
-                     f"{len(kang.seen):,} DPs stored"]
+            pct = f"{jumps / expected * 100:.2e}%"
+            parts = [f"[{fmt_duration(now - t0)}]",
+                     pick(f"每秒 {human(cur)} 次跳跃", f"{human(cur)} jumps/s", f"{human(cur)} sauts/s"),
+                     pick(f"累计 {human(jumps)}（占期望 {pct}）", f"total {human(jumps)} ({pct} of expected)",
+                          f"total {human(jumps)} ({pct} du travail attendu)"),
+                     pick(f"已存 {fmt_int(len(kang.seen))} 个区分点", f"{fmt_int(len(kang.seen))} DPs stored",
+                          f"{fmt_int(len(kang.seen))} points distingués enregistrés")]
             if stats:
                 parts.append(fmt_gpu(stats))
             print(" | ".join(parts), flush=True)
+            emit("progress", elapsed=now - t0, jumps=jumps, speed=cur, expected=expected,
+                 dps=len(kang.seen), gpu=stats)
             if mailer and now - hour_t0 >= EMAIL_EVERY:
                 hour_no += 1
                 problems = []
@@ -311,7 +344,9 @@ def run(kang, mailer=None):
                         "Do not forward this e-mail or tell anyone. Follow the private-broadcast procedure "
                         "described in README.md.", wait=True)
         return 0
-    print(f"\nStopped. Ran for {fmt_duration(total)}, {human(jumps)} jumps, not solved.")
+    print(pick(f"\n已停止。运行了 {fmt_duration(total)}，{human(jumps)} 次跳跃，未解出。",
+               f"\nStopped. Ran for {fmt_duration(total)}, {human(jumps)} jumps, not solved.",
+               f"\nArrêté. Durée {fmt_duration(total)}, {human(jumps)} sauts, non résolu."))
     if mailer:
         mailer.send(f"[#{TARGET} kangaroo] stopped",
                     f"Stopped: {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
@@ -340,8 +375,10 @@ def main(argv=None, prog=None):
 
     mailer = Mailer() if args.email else None     # fail early if e-mail is requested but not configured
     device = pick_device(args.device)
-    print(f"Device: {device.name.strip()}")
-    print("Compiling the GPU kernel, the first time can take a dozen seconds...", flush=True)
+    print(pick("设备：", "Device: ", "Appareil : ") + device.name.strip())
+    print(pick("正在编译 GPU 内核，第一次可能需要十几秒……",
+               "Compiling the GPU kernel, the first time can take a dozen seconds...",
+               "Compilation du noyau GPU, la première fois peut prendre une quinzaine de secondes..."), flush=True)
     try:
         kang = Kangaroo(device)
         if args.bench:
@@ -351,5 +388,5 @@ def main(argv=None, prog=None):
             return self_test(kang)
         return run(kang, mailer)
     except cl.Error as e:
-        print(f"\nOpenCL error: {e}")
+        print(pick("\nOpenCL 错误：", "\nOpenCL error: ", "\nErreur OpenCL : ") + str(e))
         return 1

@@ -23,3 +23,6 @@ dist/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- feedback endpoint (bundled into the installer, never committed) ----
+btcpuzzle/feedback.json

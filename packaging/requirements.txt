@@ -1,0 +1,3 @@
+# Extra packages for building the Windows installer (on top of ../requirements.txt).
+pyinstaller
+PySide6

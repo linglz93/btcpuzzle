@@ -12,3 +12,5 @@ dependencies:
   - pip:
       - numpy       # GPU commands: array buffers
       - pyopencl    # GPU commands: talks to the graphics card through OpenCL
+      - PySide6     # desktop app (python -m btcpuzzle gui)
+      - opencc-python-reimplemented   # Traditional Chinese texts

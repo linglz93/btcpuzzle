@@ -23,6 +23,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=..\LICENSE
 SetupIconFile=..\build\btcpuzzle.ico
 UninstallDisplayIcon={app}\BTCPuzzle.exe
+; The app holds this mutex while it runs: Setup and the uninstaller ask to close it first,
+; so no file is locked (see btcpuzzle/gui/app.py).
+AppMutex=BTCPuzzle.AppMutex
 OutputDir=..\dist
 OutputBaseFilename=BTCPuzzle-Setup-{#AppVersion}
 Compression=lzma2/max
@@ -49,5 +52,26 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\BTCPuzzle.exe"; Tasks: deskto
 [Run]
 Filename: "{app}\BTCPuzzle.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
-; Found keys and the kangaroo progress live in %LOCALAPPDATA%\BTCPuzzle and are
-; deliberately NOT removed on uninstall.
+[CustomMessages]
+en.DataKept=Your search data (found keys, kangaroo progress) was kept in:%n%n%1%n%nDelete that folder yourself if you no longer need it. Never delete a FOUND_KEY file you still need.
+#if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl")
+zh.DataKept=你的搜索数据（找到的私钥、袋鼠进度）保留在：%n%n%1%n%n如果不再需要，可以手动删除这个文件夹。如果里面有还需要的 FOUND_KEY 文件，千万不要删除。
+#endif
+
+[Code]
+// Uninstall: remove the app's settings (language, theme, mode). Found keys and the kangaroo
+// progress in %LOCALAPPDATA%\BTCPuzzle are deliberately kept: deleting them could cost
+// someone a prize. Say where they are instead.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Dir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\linglz93\BTCPuzzle');
+    RegDeleteKeyIfEmpty(HKCU, 'Software\linglz93');
+    Dir := ExpandConstant('{localappdata}\BTCPuzzle');
+    if DirExists(Dir) and not UninstallSilent then
+      MsgBox(FmtMessage(CustomMessage('DataKept'), [Dir]), mbInformation, MB_OK);
+  end;
+end;

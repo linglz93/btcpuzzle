@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org): MAJOR.MINOR.PATCH.
 
+## Unreleased
+
+- Uninstall: also removes the app's settings (language, theme, mode); setup and uninstall ask
+  to close the app first if it is running; after uninstalling, a message says where the search
+  data (found keys, kangaroo progress) was kept, since it is deliberately not deleted.
+
 ## 1.0.0 (2026-12-24)
 
 The first desktop release.

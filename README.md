@@ -245,8 +245,11 @@ also print events as `@@{json}` lines, and they stop when they read `stop` on st
 closes, so a search never outlives the app. A GPU driver crash can't take the window down.
 
 The installed app keeps its output (found keys, `dp_140.dat`) in `%LOCALAPPDATA%\BTCPuzzle\output`,
-because the program folder may not be writable. Uninstalling does not delete it. Set
-`BTCPUZZLE_OUTPUT` to use a different folder.
+because the program folder may not be writable. Set `BTCPUZZLE_OUTPUT` to use a different folder.
+
+Uninstall from Settings → Apps or the Start menu. It removes the program, its shortcuts and its
+settings, and asks you to close the app first if it is running. The output folder is kept on
+purpose (it may hold a found key or months of kangaroo progress); the uninstaller says where it is.
 
 ### Feedback form
 

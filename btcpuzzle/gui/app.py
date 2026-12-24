@@ -1739,11 +1739,18 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
+_APP_MUTEX = None
+
+
 def main(argv=None, prog=None):
-    if os.name == "nt":       # own taskbar icon instead of python.exe's
+    if os.name == "nt":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("btcpuzzle.desktop")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("btcpuzzle.desktop")   # own taskbar icon
+            # Held until the process exits: the installer / uninstaller see it (AppMutex in installer.iss)
+            # and ask the user to close the app first.
+            global _APP_MUTEX
+            _APP_MUTEX = ctypes.windll.kernel32.CreateMutexW(None, False, "BTCPuzzle.AppMutex")
         except (AttributeError, OSError):
             pass
     app = QApplication.instance() or QApplication(sys.argv[:1])
